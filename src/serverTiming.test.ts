@@ -1,81 +1,99 @@
-import {AsyncLocalStorage} from 'node:async_hooks';
-import type {IncomingMessage} from 'node:http';
-import {createServer, get} from 'node:http';
-import type {AddressInfo} from 'node:net';
-import {startTiming, trackResponse} from '@/serverTiming';
+import {claimTimings, isTimingRender, shareTimings, startTiming} from '@/serverTiming';
+
+const mockRequest: {timings?: unknown, active: boolean} = {active: false};
+
+jest.mock(
+    'react',
+    () => ({
+        ...jest.requireActual('react'),
+        // React only scopes the cache to the request while rendering Server Components.
+        cache: (factory: () => unknown) => () => {
+            if (!mockRequest.active) {
+                return factory();
+            }
+
+            mockRequest.timings ??= factory();
+
+            return mockRequest.timings;
+        },
+    }),
+);
 
 describe('serverTiming', () => {
-    const storageKey = Symbol.for('@croct/plug-next/server-timing');
-
     beforeEach(() => {
-        // Match Next's bootstrap without changing the project's Jest environment.
-        Object.defineProperty(globalThis, 'AsyncLocalStorage', {value: AsyncLocalStorage, configurable: true});
+        jest.useFakeTimers();
+
+        mockRequest.active = true;
+        delete mockRequest.timings;
     });
 
     afterEach(() => {
+        jest.useRealTimers();
+
         delete process.env.CROCT_SERVER_TIMING;
-        Reflect.deleteProperty(globalThis, storageKey);
-        Reflect.deleteProperty(globalThis, 'AsyncLocalStorage');
+        Reflect.deleteProperty(globalThis, Symbol.for('@croct/plug-next/server-timing'));
     });
 
-    it('should not track responses when disabled', () => {
-        expect(trackResponse()).toBeNull();
-        expect(Reflect.has(globalThis, storageKey)).toBe(false);
+    it('should not time calls when disabled', () => {
         expect(startTiming('Croct evaluate')).toBeUndefined();
+        expect(isTimingRender()).toBe(false);
+        expect(mockRequest.timings).toBeUndefined();
     });
 
-    it('should track responses only once', () => {
+    it('should not share timings outside of a Server Component render', () => {
         process.env.CROCT_SERVER_TIMING = 'true';
 
-        const storage = trackResponse();
+        mockRequest.active = false;
 
-        expect(storage).toBeInstanceOf(AsyncLocalStorage);
-        expect(trackResponse()).toBe(storage);
+        expect(startTiming('Croct evaluate')).toBeInstanceOf(Function);
+        expect(isTimingRender()).toBe(false);
     });
 
-    it('should not time calls where the response cannot be tracked', () => {
+    it('should share the timings of the request, including the ones recorded later', () => {
         process.env.CROCT_SERVER_TIMING = 'true';
 
-        Reflect.deleteProperty(globalThis, 'AsyncLocalStorage');
+        expect(isTimingRender()).toBe(true);
 
-        expect(trackResponse()).toBeNull();
-        expect(startTiming('Croct evaluate')).toBeUndefined();
+        startTiming('Croct evaluate')?.();
+
+        const id = shareTimings();
+
+        const stop = startTiming('Croct fetch home-hero@1');
+
+        jest.advanceTimersByTime(250);
+
+        stop?.();
+
+        expect(claimTimings(id)).toEqual([
+            {name: 'Croct evaluate', duration: 0},
+            {name: 'Croct fetch home-hero@1', duration: 250},
+        ]);
     });
 
-    it('should report timings as headers until the response starts and as trailers afterwards', async () => {
+    it('should keep the timings of each request apart', () => {
         process.env.CROCT_SERVER_TIMING = 'true';
 
-        trackResponse();
+        startTiming('Croct evaluate')?.();
 
-        const server = createServer(async (_, response) => {
-            await Promise.resolve().finally(startTiming('Croct fetch home-hero@1'));
+        const firstId = shareTimings();
 
-            response.write('shell');
+        delete mockRequest.timings;
 
-            await Promise.reject(new Error('timeout'))
-                .finally(startTiming('Croct "evaluate",\r\n'))
-                .catch(() => {});
+        const secondId = shareTimings();
 
-            await Promise.resolve().finally(startTiming('Croct fetch home-banner@2'));
+        expect(secondId).not.toBe(firstId);
+        expect(claimTimings(firstId)).toHaveLength(1);
+        expect(claimTimings(secondId)).toHaveLength(0);
+    });
 
-            response.end();
-        });
+    it('should discard the timings that are never claimed', () => {
+        process.env.CROCT_SERVER_TIMING = 'true';
 
-        await new Promise<void>(resolve => {
-            server.listen(0, '127.0.0.1', resolve);
-        });
+        const id = shareTimings();
 
-        const response = await new Promise<IncomingMessage>((resolve, reject) => {
-            get({port: (server.address() as AddressInfo).port, host: '127.0.0.1', agent: false}, message => {
-                message.resume().on('end', () => resolve(message));
-            }).on('error', reject);
-        });
+        jest.advanceTimersByTime(30_000);
 
-        server.close();
-
-        expect(response.headers['server-timing']).toMatch(/^croct;desc="Croct fetch home-hero@1";dur=\d+\.\d$/);
-        expect(response.trailers['server-timing']).toMatch(
-            /^croct;desc="Croct evaluate";dur=\d+\.\d, croct;desc="Croct fetch home-banner@2";dur=\d+\.\d$/,
-        );
+        expect(claimTimings(id)).toBeUndefined();
+        expect(claimTimings('unknown')).toBeUndefined();
     });
 });

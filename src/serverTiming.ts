@@ -1,92 +1,86 @@
-import type {AsyncLocalStorage} from 'node:async_hooks';
-import type {ServerResponse} from 'node:http';
+import {cache} from 'react';
 import {getEnvFlag} from '@/config/env';
 
-type TimedResponse = {
-    response: ServerResponse,
-    // Node.js replaces the trailers on every addTrailers() call, so they are accumulated here.
-    trailers: string[],
+export type Timing = {
+    name: string,
+    duration: number,
 };
 
-type Storage = AsyncLocalStorage<TimedResponse>;
+type Registry = {
+    count: number,
+    timings: Map<string, Timing[]>,
+};
 
-// The HTTP hook is process-wide, so the proxy and render bundles, as well as
-// ESM and CJS copies of the package, must share a single subscription.
-const STORAGE_KEY = Symbol.for('@croct/plug-next/server-timing');
+// Server Components and the HTML render run in separate bundles of the same process,
+// so the timings collected by one are handed over to the other through a global.
+const REGISTRY_KEY = Symbol.for('@croct/plug-next/server-timing');
+
+// Scoped to the current request by React. Outside of a Server Component render, as well
+// as on React versions prior to 19, every call gets a new list that is never shared.
+const getRequestTimings: () => Timing[] = typeof cache === 'function' ? cache(() => []) : () => [];
 
 /**
- * Starts tracking the response of every incoming request when timings are enabled.
- *
- * The proxy returns before rendering starts and never sees the final response, so the
- * raw Node.js response is the only place where a metric measured later can be written.
+ * Starts timing a call, returning the function that records the elapsed time.
  *
  * @internal
  */
-export function trackResponse(): Storage | null {
+export function startTiming(name: string): (() => void) | undefined {
     if (!getEnvFlag(process.env.CROCT_SERVER_TIMING)) {
-        return null;
-    }
-
-    const existing = Reflect.get(globalThis, STORAGE_KEY) as Storage | null | undefined;
-
-    if (existing !== undefined) {
-        return existing;
-    }
-
-    let storage: Storage | null = null;
-
-    try {
-        // Resolved at runtime to keep Node.js built-ins out of Edge bundles.
-        const channel = globalThis.process.getBuiltinModule('node:diagnostics_channel');
-        const requestStorage = new (globalThis as typeof globalThis & {
-            AsyncLocalStorage: typeof AsyncLocalStorage,
-        }).AsyncLocalStorage<TimedResponse>();
-
-        // shortcut: requests received before this subscription are not timed, which in practice
-        // is the first request after boot. Subscribe from instrumentation.ts if that ever matters.
-        channel.subscribe('http.server.request.start', message => {
-            requestStorage.enterWith({response: (message as {response: ServerResponse}).response, trailers: []});
-        });
-
-        storage = requestStorage;
-    } catch {
-        // Unavailable on the Edge runtime and on Node.js versions prior to 20.16.
-    }
-
-    Object.defineProperty(globalThis, STORAGE_KEY, {value: storage, configurable: true});
-
-    return storage;
-}
-
-/**
- * Starts timing a call, returning the function that reports the elapsed time in the
- * Server-Timing of the current response, if any.
- *
- * @internal
- */
-export function startTiming(description: string): (() => void) | undefined {
-    const scope = trackResponse()?.getStore();
-
-    if (scope === undefined) {
         return undefined;
     }
 
-    const {response, trailers} = scope;
-
+    const timings = getRequestTimings();
     const start = performance.now();
 
     return () => {
-        const duration = (performance.now() - start).toFixed(1);
-        // Descriptions may carry caller input, strip anything that could break out of the quoted string.
-        const metric = `croct;desc="${description.replace(/[^\w@. -]/g, '')}";dur=${duration}`;
-
-        if (response.headersSent) {
-            // Ignored by Node.js unless the response is chunked, which is always
-            // the case for streamed renders.
-            trailers.push(metric);
-            response.addTrailers({'Server-Timing': trailers.join(', ')});
-        } else {
-            response.appendHeader('Server-Timing', metric);
-        }
+        timings.push({name: name, duration: Math.round((performance.now() - start) * 10) / 10});
     };
+}
+
+/**
+ * Checks whether the timings of the current render can be shared, which is only the
+ * case while rendering Server Components.
+ *
+ * @internal
+ */
+export function isTimingRender(): boolean {
+    if (!getEnvFlag(process.env.CROCT_SERVER_TIMING)) {
+        return false;
+    }
+
+    const timings = getRequestTimings();
+
+    return timings === getRequestTimings();
+}
+
+/**
+ * Shares the timings of the current request with the HTML render, returning the ID to claim them.
+ *
+ * @internal
+ */
+export function shareTimings(): string {
+    const timings = getRequestTimings();
+    const registry = (Reflect.get(globalThis, REGISTRY_KEY) ?? {count: 0, timings: new Map()}) as Registry;
+
+    Reflect.set(globalThis, REGISTRY_KEY, registry);
+
+    // Sequential because random values are not allowed while prerendering.
+    const id = `${++registry.count}`;
+
+    registry.timings.set(id, timings);
+
+    // The HTML render claims the timings within milliseconds, this only discards the
+    // ones of renders that produce no HTML. Edge timers have no unref().
+    (setTimeout(() => registry.timings.delete(id), 30_000) as {unref?: () => void}).unref?.();
+
+    return id;
+}
+
+/**
+ * Returns the timings shared under the given ID, if still available.
+ *
+ * @internal
+ */
+export function claimTimings(id: string): Timing[] | undefined {
+    return (Reflect.get(globalThis, REGISTRY_KEY) as Registry | undefined)?.timings.get(id);
 }
