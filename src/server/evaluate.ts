@@ -73,7 +73,7 @@ export async function evaluate<T extends JsonValue>(query: string, options: Eval
             }
             : {}
         ),
-    }).finally(startTiming('Croct evaluate'));
+    }).finally(startTiming({type: 'evaluate'}));
 }
 
 export async function cql<T extends JsonValue>(fragments: TemplateStringsArray, ...args: JsonValue[]): Promise<T> {

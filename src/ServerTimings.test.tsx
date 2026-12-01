@@ -2,98 +2,52 @@
  * @jest-environment jsdom
  */
 
-import {render} from '@testing-library/react';
-import {renderToStaticMarkup} from 'react-dom/server';
-import {useServerInsertedHTML} from 'next/navigation';
+import {render, waitFor} from '@testing-library/react';
 import {ServerTimings} from './ServerTimings';
-import {claimTimings} from '@/serverTiming';
-
-jest.mock(
-    'next/navigation',
-    () => ({
-        __esModule: true,
-        useServerInsertedHTML: jest.fn(),
-    }),
-);
-
-jest.mock(
-    '@/serverTiming',
-    () => ({
-        __esModule: true,
-        claimTimings: jest.fn(),
-    }),
-);
 
 describe('<ServerTimings />', () => {
-    afterEach(() => {
-        jest.resetAllMocks();
-        document.body.innerHTML = '';
-        Reflect.deleteProperty(window, 'croctTimings');
-    });
+    function addHint(parent: HTMLElement, timing: string, start: number): void {
+        const link = document.createElement('link');
 
-    it('should write the timings recorded since the last flush as inert scripts', () => {
-        const timings = [{name: 'Croct fetch </script>', duration: 1.5}];
+        link.rel = 'preload';
+        link.type = 'x-croct/timings';
+        link.setAttribute('href', `data:x-croct/timings,${encodeURIComponent(timing)}#${start}`);
 
-        jest.mocked(claimTimings).mockReturnValue(timings);
+        parent.append(link);
+    }
 
-        render(<ServerTimings id="1" />);
+    it('should move the timings from the document to the window', async () => {
+        addHint(document.head, '{"type":"evaluate","elapsedMs":2}', 1);
+        addHint(document.body, '{"type":"fetch","slot":"home-hero@1","elapsedMs":1.5}', 2);
 
-        expect(claimTimings).toHaveBeenCalledWith('1');
+        const {unmount} = render(<ServerTimings />);
 
-        const [flush] = jest.mocked(useServerInsertedHTML).mock.calls[0];
+        expect(Reflect.get(window, 'croctTimings')).toEqual([
+            {type: 'evaluate', elapsedMs: 2},
+            {type: 'fetch', slot: 'home-hero@1', elapsedMs: 1.5},
+        ]);
 
-        expect(renderToStaticMarkup(flush())).toBe(
-            '<script type="x-croct/timings">{"name":"Croct fetch \\u003c/script>","duration":1.5}</script>',
-        );
+        // Hydration repeats the hints of the HTML, client-side navigations add new ones.
+        addHint(document.head, '{"type":"evaluate","elapsedMs":2}', 1);
+        addHint(document.head, '{"type":"evaluate","elapsedMs":2}', 3);
 
-        expect(renderToStaticMarkup(flush())).toBe('');
+        await waitFor(() => expect(Reflect.get(window, 'croctTimings')).toHaveLength(3));
 
-        timings.push({name: 'Croct evaluate', duration: 2});
-
-        expect(renderToStaticMarkup(flush())).toBe(
-            '<script type="x-croct/timings">{"name":"Croct evaluate","duration":2}</script>',
-        );
-    });
-
-    it('should write nothing if the timings are no longer available', () => {
-        render(<ServerTimings id="1" />);
-
-        const [flush] = jest.mocked(useServerInsertedHTML).mock.calls[0];
-
-        expect(flush()).toBeUndefined();
-    });
-
-    it('should move the timings from the document to the window', () => {
-        const addScript = (content: string): void => {
-            const script = document.createElement('script');
-
-            script.type = 'x-croct/timings';
-            script.textContent = content;
-
-            document.body.append(script);
-        };
-
-        addScript('{"name":"Croct evaluate","duration":2}');
-
-        const {unmount} = render(<ServerTimings id="1" />);
-
-        addScript('{"name":"Croct fetch home-hero@1","duration":1.5}');
+        addHint(document.body, '{"type":"evaluate","elapsedMs":4}', 4);
 
         document.dispatchEvent(new Event('DOMContentLoaded'));
 
-        expect(Reflect.get(window, 'croctTimings')).toEqual([
-            {name: 'Croct evaluate', duration: 2},
-            {name: 'Croct fetch home-hero@1', duration: 1.5},
-        ]);
-
-        expect(document.querySelector('script')).toBeNull();
+        expect(Reflect.get(window, 'croctTimings')).toHaveLength(4);
+        expect(document.querySelector('link')).toBeNull();
 
         unmount();
 
-        addScript('{"name":"Croct evaluate","duration":3}');
+        addHint(document.head, '{"type":"evaluate","elapsedMs":5}', 5);
 
         document.dispatchEvent(new Event('DOMContentLoaded'));
 
-        expect(Reflect.get(window, 'croctTimings')).toHaveLength(2);
+        await Promise.resolve();
+
+        expect(Reflect.get(window, 'croctTimings')).toHaveLength(4);
     });
 });

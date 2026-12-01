@@ -3,14 +3,12 @@
  */
 
 import type {ReactElement} from 'react';
-import {Suspense} from 'react';
 import {render} from '@testing-library/react';
 import type {CroctProviderProps as ResolvedProviderProps} from '@croct/plug-react/CroctProvider';
 import {CroctProvider as UnderlyingProvider} from '@croct/plug-react/CroctProvider';
 import type {CroctProviderProps} from './CroctProvider';
 import {CroctProvider} from './CroctProvider';
 import {getClientIdCookieOptions, getPreviewCookieOptions, getUserTokenCookieOptions} from '@/config/cookie';
-import {isTimingRender, shareTimings} from '@/serverTiming';
 import {ServerTimings} from '@/ServerTimings';
 
 jest.mock(
@@ -18,15 +16,6 @@ jest.mock(
     () => ({
         ...jest.requireActual('@croct/plug-react/CroctProvider'),
         CroctProvider: jest.fn(() => <div />),
-    }),
-);
-
-jest.mock(
-    '@/serverTiming',
-    () => ({
-        __esModule: true,
-        isTimingRender: jest.fn(),
-        shareTimings: jest.fn(),
     }),
 );
 
@@ -208,9 +197,8 @@ describe('<CroctProvider />', () => {
         );
     });
 
-    it('should append the server timings to the children when rendered by a Server Component', async () => {
-        jest.mocked(isTimingRender).mockReturnValue(true);
-        jest.mocked(shareTimings).mockReturnValue('7');
+    it('should collect the server timings when enabled', () => {
+        process.env.CROCT_SERVER_TIMING = 'true';
 
         render(
             <CroctProvider appId="00000000-0000-0000-0000-000000000000">
@@ -218,17 +206,12 @@ describe('<CroctProvider />', () => {
             </CroctProvider>,
         );
 
+        delete process.env.CROCT_SERVER_TIMING;
+
         const {children} = jest.mocked(UnderlyingProvider).mock.calls[0][0];
-        const [content, boundary] = (children as ReactElement<{children: ReactElement[]}>).props.children;
+        const [content, timings] = (children as ReactElement<{children: ReactElement[]}>).props.children;
 
-        expect(content).toEqual(<span />);
-        expect(boundary.type).toBe(Suspense);
-
-        // Server Components are asynchronous, so the request timings cannot be rendered here.
-        const {type: RequestTimings} = (boundary as ReactElement<{children: ReactElement}>).props.children;
-
-        expect(shareTimings).not.toHaveBeenCalled();
-
-        await expect((RequestTimings as () => Promise<ReactElement>)()).resolves.toEqual(<ServerTimings id="7" />);
+        expect(content.type).toBe('span');
+        expect(timings.type).toBe(ServerTimings);
     });
 });

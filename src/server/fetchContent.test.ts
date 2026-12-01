@@ -507,6 +507,6 @@ describe('fetchContent', () => {
 
         await expect(fetchContent<any, any>('home-hero@1', {static: staticContent})).resolves.toBe(content);
 
-        expect(startTiming).toHaveBeenLastCalledWith('Croct fetch home-hero@1');
+        expect(startTiming).toHaveBeenLastCalledWith({type: 'fetch', slot: 'home-hero@1'});
     });
 });

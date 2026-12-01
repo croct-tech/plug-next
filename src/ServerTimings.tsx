@@ -1,55 +1,52 @@
 'use client';
 
-import type {ReactNode} from 'react';
 import {useEffect} from 'react';
-// eslint-disable-next-line import-x/extensions -- Extension needed to work on both CJS and ESM
-import {useServerInsertedHTML} from 'next/navigation.js';
 import type {Timing} from '@/serverTiming';
-import {claimTimings} from '@/serverTiming';
+import {TIMING_TYPE} from '@/serverTiming';
 
-const SCRIPT_TYPE = 'x-croct/timings';
+// The same hint can reach the document twice, in the HTML and in the data used to hydrate it.
+const collected = new Set<string>();
 
 function collect(): void {
     const target = window as Window & {croctTimings?: Timing[]};
 
-    document.querySelectorAll(`script[type="${SCRIPT_TYPE}"]`).forEach(script => {
-        (target.croctTimings ??= []).push(JSON.parse(script.textContent ?? ''));
-        script.remove();
+    document.querySelectorAll(`link[type="${TIMING_TYPE}"]`).forEach(link => {
+        const href = link.getAttribute('href') ?? '';
+
+        if (!collected.has(href)) {
+            collected.add(href);
+
+            (target.croctTimings ??= []).push(
+                JSON.parse(decodeURIComponent(href.slice(href.indexOf(',') + 1, href.lastIndexOf('#')))),
+            );
+        }
+
+        link.remove();
     });
 }
 
 /**
- * Writes the timings of the current request to the HTML stream as inert scripts, outside
- * of the React tree, then moves them to `window.croctTimings` in the browser.
+ * Moves the timings reported by the server from the document to `window.croctTimings`.
  *
  * @internal
  */
-export function ServerTimings({id}: {id: string}): ReactNode {
-    // Claimed while rendering so that the timings outlive the registry entry.
-    const timings = claimTimings(id);
-
-    useServerInsertedHTML(
-        () => timings?.splice(0).map(
-            (timing, index) => (
-                <script
-                    // eslint-disable-next-line react/no-array-index-key -- Rendered once, never reordered.
-                    key={index}
-                    type={SCRIPT_TYPE}
-                    // eslint-disable-next-line react/no-danger -- Escaped, as slot IDs are caller input.
-                    dangerouslySetInnerHTML={{__html: JSON.stringify(timing).replace(/</g, '\\u003c')}}
-                />
-            ),
-        ),
-    );
-
+export function ServerTimings(): null {
     useEffect(
         () => {
             collect();
 
-            // Streamed renders keep adding timings until the document is complete.
+            // React adds the hints of client-side navigations and hydration to the head.
+            const observer = new MutationObserver(collect);
+
+            observer.observe(document.head, {childList: true});
+
+            // Streamed renders also add them to the body until the document is complete.
             document.addEventListener('DOMContentLoaded', collect);
 
-            return () => document.removeEventListener('DOMContentLoaded', collect);
+            return () => {
+                observer.disconnect();
+                document.removeEventListener('DOMContentLoaded', collect);
+            };
         },
         [],
     );

@@ -389,7 +389,7 @@ describe('evaluation', () => {
 
             await expect(evaluate('true')).resolves.toBe(true);
 
-            expect(startTiming).toHaveBeenLastCalledWith('Croct evaluate');
+            expect(startTiming).toHaveBeenLastCalledWith({type: 'evaluate'});
         });
     });
 

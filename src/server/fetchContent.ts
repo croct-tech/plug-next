@@ -60,7 +60,7 @@ export async function fetchContent<
             ...commonOptions,
             ...rest,
             ...(preferredLocale !== null && {preferredLocale: preferredLocale}),
-        }).finally(startTiming(`Croct fetch ${slotId}`));
+        }).finally(startTiming({type: 'fetch', slot: slotId}));
     }
 
     let context: RequestContext;
@@ -105,5 +105,5 @@ export async function fetchContent<
         },
         ...commonOptions,
         ...rest,
-    }).finally(startTiming(`Croct fetch ${slotId}`));
+    }).finally(startTiming({type: 'fetch', slot: slotId}));
 }

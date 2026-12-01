@@ -1,99 +1,78 @@
-import {claimTimings, isTimingRender, shareTimings, startTiming} from '@/serverTiming';
-
-const mockRequest: {timings?: unknown, active: boolean} = {active: false};
+import {preload} from 'react-dom';
+import {startTiming} from '@/serverTiming';
 
 jest.mock(
-    'react',
+    'react-dom',
     () => ({
-        ...jest.requireActual('react'),
-        // React only scopes the cache to the request while rendering Server Components.
-        cache: (factory: () => unknown) => () => {
-            if (!mockRequest.active) {
-                return factory();
-            }
-
-            mockRequest.timings ??= factory();
-
-            return mockRequest.timings;
-        },
+        __esModule: true,
+        preload: jest.fn(),
     }),
 );
 
 describe('serverTiming', () => {
     beforeEach(() => {
         jest.useFakeTimers();
-
-        mockRequest.active = true;
-        delete mockRequest.timings;
     });
 
     afterEach(() => {
         jest.useRealTimers();
+        jest.restoreAllMocks();
+        jest.clearAllMocks();
 
         delete process.env.CROCT_SERVER_TIMING;
-        Reflect.deleteProperty(globalThis, Symbol.for('@croct/plug-next/server-timing'));
+        delete process.env.NEXT_PHASE;
     });
 
     it('should not time calls when disabled', () => {
-        expect(startTiming('Croct evaluate')).toBeUndefined();
-        expect(isTimingRender()).toBe(false);
-        expect(mockRequest.timings).toBeUndefined();
+        expect(startTiming({type: 'evaluate'})).toBeUndefined();
     });
 
-    it('should not share timings outside of a Server Component render', () => {
+    it('should report the elapsed time as a resource hint that is never loaded', () => {
         process.env.CROCT_SERVER_TIMING = 'true';
 
-        mockRequest.active = false;
-
-        expect(startTiming('Croct evaluate')).toBeInstanceOf(Function);
-        expect(isTimingRender()).toBe(false);
-    });
-
-    it('should share the timings of the request, including the ones recorded later', () => {
-        process.env.CROCT_SERVER_TIMING = 'true';
-
-        expect(isTimingRender()).toBe(true);
-
-        startTiming('Croct evaluate')?.();
-
-        const id = shareTimings();
-
-        const stop = startTiming('Croct fetch home-hero@1');
+        const stop = startTiming({type: 'fetch', slot: 'home-hero@1'});
 
         jest.advanceTimersByTime(250);
 
         stop?.();
 
-        expect(claimTimings(id)).toEqual([
-            {name: 'Croct evaluate', duration: 0},
-            {name: 'Croct fetch home-hero@1', duration: 250},
-        ]);
+        expect(preload).toHaveBeenCalledTimes(1);
+
+        const [href, options] = jest.mocked(preload).mock.calls[0];
+
+        expect(href).not.toContain('"');
+        expect(decodeURIComponent(href)).toMatch(
+            /^data:x-croct\/timings,\{"type":"fetch","slot":"home-hero@1","elapsedMs":250\}#[\d.]+$/,
+        );
+
+        expect(options).toEqual({as: 'fetch', type: 'x-croct/timings', media: 'not all'});
     });
 
-    it('should keep the timings of each request apart', () => {
+    it('should report equal timings as distinct hints', () => {
         process.env.CROCT_SERVER_TIMING = 'true';
 
-        startTiming('Croct evaluate')?.();
+        startTiming({type: 'evaluate'})?.();
 
-        const firstId = shareTimings();
+        jest.advanceTimersByTime(1);
 
-        delete mockRequest.timings;
+        startTiming({type: 'evaluate'})?.();
 
-        const secondId = shareTimings();
+        const [[first], [second]] = jest.mocked(preload).mock.calls;
 
-        expect(secondId).not.toBe(firstId);
-        expect(claimTimings(firstId)).toHaveLength(1);
-        expect(claimTimings(secondId)).toHaveLength(0);
+        expect(first).toContain('%22elapsedMs%22%3A0%7D#');
+        expect(second).toContain('%22elapsedMs%22%3A0%7D#');
+        expect(second).not.toBe(first);
     });
 
-    it('should discard the timings that are never claimed', () => {
+    it('should log the timings instead of reporting them when prerendering', () => {
         process.env.CROCT_SERVER_TIMING = 'true';
+        process.env.NEXT_PHASE = 'phase-production-build';
 
-        const id = shareTimings();
+        const log = jest.spyOn(console, 'log').mockImplementation();
 
-        jest.advanceTimersByTime(30_000);
+        startTiming({type: 'evaluate'})?.();
 
-        expect(claimTimings(id)).toBeUndefined();
-        expect(claimTimings('unknown')).toBeUndefined();
+        expect(log).toHaveBeenCalledWith('Croct timing: {"type":"evaluate","elapsedMs":0}');
+        expect(preload).not.toHaveBeenCalled();
     });
 });
