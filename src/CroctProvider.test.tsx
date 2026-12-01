@@ -2,12 +2,14 @@
  * @jest-environment jsdom
  */
 
+import type {ReactElement} from 'react';
 import {render} from '@testing-library/react';
 import type {CroctProviderProps as ResolvedProviderProps} from '@croct/plug-react/CroctProvider';
 import {CroctProvider as UnderlyingProvider} from '@croct/plug-react/CroctProvider';
 import type {CroctProviderProps} from './CroctProvider';
 import {CroctProvider} from './CroctProvider';
 import {getClientIdCookieOptions, getPreviewCookieOptions, getUserTokenCookieOptions} from '@/config/cookie';
+import {ServerTimings} from '@/ServerTimings';
 
 jest.mock(
     '@croct/plug-react/CroctProvider',
@@ -193,5 +195,23 @@ describe('<CroctProvider />', () => {
             }),
             undefined,
         );
+    });
+
+    it('should collect the server timings when enabled', () => {
+        process.env.CROCT_SERVER_TIMING = 'true';
+
+        render(
+            <CroctProvider appId="00000000-0000-0000-0000-000000000000">
+                <span />
+            </CroctProvider>,
+        );
+
+        delete process.env.CROCT_SERVER_TIMING;
+
+        const {children} = jest.mocked(UnderlyingProvider).mock.calls[0][0];
+        const [content, timings] = (children as ReactElement<{children: ReactElement[]}>).props.children;
+
+        expect(content.type).toBe('span');
+        expect(timings.type).toBe(ServerTimings);
     });
 });
