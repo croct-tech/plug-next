@@ -57,7 +57,7 @@
   "dependencies": {
     "@croct/sdk": "^0.23.0",
     "@croct/plug": "^0.25.0",
-    "@croct/plug-react": "^0.19.1",
+    "@croct/plug-react": "^0.19.2",
     "@vercel/functions": "^3.0.0",
     "cookie": "^0.7.0",
     "path-to-regexp": "^6.3.0"
