@@ -17,4 +17,5 @@ export enum Header {
     PREVIEW_TOKEN = 'x-preview-token',
     REQUEST_URI = 'x-request-uri',
     PREFERRED_LOCALE = 'x-preferred-locale',
+    TIMING_BASE_PATH = 'x-croct-timing-base-path',
 }

@@ -17,6 +17,7 @@ export type RequestContext = {
     userToken?: string,
     previewToken?: string,
     preferredLocale?: string,
+    timing?: {basePath: string, nonce?: string},
 };
 
 export async function getRequestUri(route?: RouteContext): Promise<string | null> {
@@ -46,6 +47,18 @@ export function getRequestContext(headers: HeaderReader, cookies: CookieReader):
     const context: RequestContext = {
         clientId: clientId,
     };
+
+    const basePath = headers.get(Header.TIMING_BASE_PATH);
+
+    if (basePath !== null && /^\/(?:[\w.~-]+\/)*$/.test(basePath)) {
+        const nonce = headers.get('x-nonce');
+
+        context.timing = {basePath: basePath.slice(0, -1)};
+
+        if (nonce !== null && /^[\w+/-]+=*$/.test(nonce)) {
+            context.timing.nonce = nonce;
+        }
+    }
 
     const locale = getPreferredLocale(headers);
 

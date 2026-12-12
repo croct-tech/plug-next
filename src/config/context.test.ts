@@ -78,6 +78,23 @@ describe('getRequestContext', () => {
         expect(getRequestContext(headers, createCookieJar())).toEqual(request);
     });
 
+    it('should only accept local timing paths and valid script nonces', () => {
+        const headers = new Headers({
+            [Header.CLIENT_ID]: appId,
+            [Header.TIMING_BASE_PATH]: '/store/',
+            'x-nonce': 'abc123==',
+        });
+
+        expect(getRequestContext(headers, createCookieJar()).timing).toEqual({basePath: '/store', nonce: 'abc123=='});
+
+        headers.set('x-nonce', '<invalid>');
+        headers.set(Header.TIMING_BASE_PATH, '/');
+        expect(getRequestContext(headers, createCookieJar()).timing).toEqual({basePath: ''});
+
+        headers.set(Header.TIMING_BASE_PATH, '//untrusted.example/');
+        expect(getRequestContext(headers, createCookieJar()).timing).toBeUndefined();
+    });
+
     it('should return a partial request context', () => {
         const request = {
             clientId: '00000000-0000-0000-0000-000000000000',

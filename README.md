@@ -33,6 +33,27 @@ npm install @croct/plug-next
 ```
 See our [quick start guide](https://docs.croct.com/reference/sdk/nextjs/installation) for more details.
 
+## Server timings
+
+With the App Router and React 19, Croct reports request-time `evaluate` and `fetchContent` calls from Server Components by default. Set `CROCT_SERVER_TIMING=false` on the server to disable timing, including build logs.
+
+The browser appends entries to `window.croctTimings` during streaming and client-side navigations. When Next.js prefetches a page, its timings can arrive before the visitor clicks the link. The array starts with the first entry and lasts for the document's lifetime.
+
+```json
+[
+  {"type": "fetch", "slot": "home-banner@2", "elapsedMs": 123.4},
+  {"type": "evaluate", "elapsedMs": 42.1}
+]
+```
+
+Slot IDs and durations are visible to scripts on the page. Queries, results and visitor identifiers are excluded.
+
+Croct's proxy serves a small, cacheable script at `/_croct/timings/:hash` under the application's base path. Each call uses [React's `preinit`](https://react.dev/reference/react-dom/preinit) to run that script with the timing in the URL fragment. The fragment stays in the browser. The script checks for duplicates and removes its own tag.
+
+If you restrict your Next.js proxy or middleware matcher, include `/_croct/timings/:hash`. Your Content Security Policy must allow the script. Croct forwards the [Next.js `x-nonce` request header](https://nextjs.org/docs/app/guides/content-security-policy) when present.
+
+Build-time calls and `fetchContent` with `static: true` log timings on the server, including static fetches on dynamic pages. Pages Router and Route Handlers don't send timings to the browser.
+
 ## Documentation
 
 Visit our [official documentation](https://docs.croct.com/reference/sdk/nextjs/installation).
