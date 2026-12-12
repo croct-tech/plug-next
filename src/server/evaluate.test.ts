@@ -384,12 +384,14 @@ describe('evaluation', () => {
         });
 
         it('should measure the evaluation', async () => {
-            jest.mocked(resolveRequestContext).mockResolvedValue(request);
+            const timing = {basePath: '/store'};
+
+            jest.mocked(resolveRequestContext).mockResolvedValue({...request, timing: timing});
             jest.mocked(executeQuery).mockResolvedValue(true);
 
             await expect(evaluate('true')).resolves.toBe(true);
 
-            expect(startTiming).toHaveBeenLastCalledWith({type: 'evaluate'});
+            expect(startTiming).toHaveBeenLastCalledWith({type: 'evaluate'}, timing);
         });
     });
 

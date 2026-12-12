@@ -1,5 +1,6 @@
-import {preload} from 'react-dom';
-import {getEnvFlag} from '@/config/env';
+import * as ReactDOM from 'react-dom';
+import type {RequestContext} from '@/config/context';
+import {isTimingEnabled, TIMING_INTEGRITY, TIMING_PATH} from '@/timingScript';
 
 type TimedCall = {type: 'evaluate'} | {type: 'fetch', slot: string};
 
@@ -10,45 +11,40 @@ export type Timing = TimedCall & {
 /**
  * @internal
  */
-export const TIMING_TYPE = 'x-croct/timings';
-
-/**
- * Starts timing a call, returning the function that reports the elapsed time to the browser.
- *
- * @internal
- */
-export function startTiming(call: TimedCall): (() => void) | undefined {
-    if (!getEnvFlag(process.env.CROCT_SERVER_TIMING)) {
+export function startTiming(call: TimedCall, target: RequestContext['timing'] | 'static'): (() => void) | undefined {
+    if (target === undefined || !isTimingEnabled() || typeof globalThis.performance?.now !== 'function') {
         return undefined;
     }
 
     const start = performance.now();
 
     return () => {
-        const timing = JSON.stringify({...call, elapsedMs: Math.round((performance.now() - start) * 10) / 10});
+        try {
+            const timing: Timing = {...call, elapsedMs: Math.round((performance.now() - start) * 10) / 10};
 
-        // shortcut: only detects prerenders at build time, so pages regenerated at runtime still
-        // carry their timings. Check Next's work unit store if those need to be told apart.
-        if (process.env.NEXT_PHASE === 'phase-production-build') {
-            // Visitors get the stored result, so how long it took to produce is irrelevant to them.
-            console.log(`Croct timing: ${timing}`);
+            // Static calls must not read request headers or store timings in a cached page.
+            if (target === 'static' || process.env.NEXT_PHASE === 'phase-production-build') {
+                console.log(`Croct timing: ${JSON.stringify(timing)}`);
 
-            return;
+                return;
+            }
+
+            if (typeof ReactDOM.preinit !== 'function') {
+                return;
+            }
+
+            // React can replay the same script during hydration, but distinct calls may have equal timings.
+            const fragment = `${crypto.randomUUID()},${encodeURIComponent(JSON.stringify(timing))}`;
+
+            ReactDOM.preinit(`${target.basePath}${TIMING_PATH}#${fragment}`, {
+                as: 'script',
+                integrity: TIMING_INTEGRITY,
+                crossOrigin: 'anonymous',
+                fetchPriority: 'low',
+                nonce: target.nonce,
+            });
+        } catch {
+            // Diagnostics must never replace a call's result or error.
         }
-
-        // Unavailable on React versions prior to 19.
-        if (typeof preload !== 'function') {
-            return;
-        }
-
-        // Resource hints are the only data a call can add to the response of a Server Component
-        // without rendering, and they reach the document on both page loads and client-side
-        // navigations. The media query keeps browsers from ever loading the hint, and the start
-        // time keeps React from merging equal timings.
-        preload(`data:${TIMING_TYPE},${encodeURIComponent(timing)}#${start}`, {
-            as: 'fetch',
-            type: TIMING_TYPE,
-            media: 'not all',
-        });
     };
 }

@@ -56,11 +56,13 @@ export async function fetchContent<
             // as it relies on request headers, which disables static rendering
             ?? getEnvValue(process.env.NEXT_PUBLIC_CROCT_DEFAULT_PREFERRED_LOCALE);
 
+        const stopTiming = startTiming({type: 'fetch', slot: slotId}, 'static');
+
         return loadContent<I, C, O>(slotId, {
             ...commonOptions,
             ...rest,
             ...(preferredLocale !== null && {preferredLocale: preferredLocale}),
-        }).finally(startTiming({type: 'fetch', slot: slotId}));
+        }).finally(stopTiming);
     }
 
     let context: RequestContext;
@@ -81,6 +83,8 @@ export async function fetchContent<
             ),
         );
     }
+
+    const stopTiming = startTiming({type: 'fetch', slot: slotId}, context.timing);
 
     return loadContent<I, C, O>(slotId, {
         clientIp: context.clientIp ?? '127.0.0.1',
@@ -105,5 +109,5 @@ export async function fetchContent<
         },
         ...commonOptions,
         ...rest,
-    }).finally(startTiming({type: 'fetch', slot: slotId}));
+    }).finally(stopTiming);
 }

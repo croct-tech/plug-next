@@ -12,6 +12,7 @@ import {getAppId} from '@/config/appId';
 import type {RouterCriteria} from '@/matcher';
 import {createMatcher} from '@/matcher';
 import {runWithProxyContext} from '@/proxyContext';
+import {isTimingEnabled, TIMING_PATH, TIMING_SCRIPT} from '@/timingScript';
 
 const matcherRegex = /\/((?!_next\/static|_next\/image|favicon\.ico|sitemap\.xml|robots\.txt).*)/;
 const isPageRoute = createMatcher([{source: matcherRegex.source}]);
@@ -64,6 +65,21 @@ export function withCroct(...args: CroctProxyParams): NextProxy {
     ));
 
     return (request, event) => runWithProxyContext(null, async () => {
+        const timings = isTimingEnabled();
+
+        if (
+            timings && (request.method === 'GET' || request.method === 'HEAD')
+            && (request.nextUrl.pathname === TIMING_PATH || request.nextUrl.pathname === `${TIMING_PATH}/`)
+        ) {
+            return new Response(request.method === 'HEAD' ? null : TIMING_SCRIPT, {
+                headers: {
+                    'Content-Type': 'text/javascript; charset=utf-8',
+                    'Cache-Control': 'public, max-age=31536000, immutable',
+                    'X-Content-Type-Options': 'nosniff',
+                },
+            });
+        }
+
         const handler = matchesProxy(request) ? next : undefined;
 
         if (!isPageRoute(request)) {
@@ -85,6 +101,12 @@ export function withCroct(...args: CroctProxyParams): NextProxy {
         headers.set(Header.USER_TOKEN, userToken.toString());
         headers.set(Header.REQUEST_URI, getCurrentUrl(request));
         headers.set(Header.CLIENT_ID, clientId);
+
+        if (timings) {
+            headers.set(Header.TIMING_BASE_PATH, `${request.nextUrl.basePath ?? ''}/`);
+        } else {
+            request.headers.delete(Header.TIMING_BASE_PATH);
+        }
 
         if (locale !== '') {
             headers.set(Header.PREFERRED_LOCALE, locale);

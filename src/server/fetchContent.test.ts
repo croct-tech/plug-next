@@ -496,17 +496,21 @@ describe('fetchContent', () => {
     });
 
     it.each([true, false])('should measure the fetch (static: %s)', async staticContent => {
+        const timing = {basePath: '/store'};
         const content: FetchResponse<any> = {
             content: {
                 _component: 'component',
             },
         };
 
-        jest.mocked(resolveRequestContext).mockResolvedValue(request);
+        jest.mocked(resolveRequestContext).mockResolvedValue({...request, timing: timing});
         jest.mocked(loadContent).mockResolvedValue(content);
 
         await expect(fetchContent<any, any>('home-hero@1', {static: staticContent})).resolves.toBe(content);
 
-        expect(startTiming).toHaveBeenLastCalledWith({type: 'fetch', slot: 'home-hero@1'});
+        expect(startTiming).toHaveBeenLastCalledWith(
+            {type: 'fetch', slot: 'home-hero@1'},
+            staticContent ? 'static' : timing,
+        );
     });
 });

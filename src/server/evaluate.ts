@@ -41,6 +41,7 @@ export async function evaluate<T extends JsonValue>(query: string, options: Eval
     }
 
     const timeout = getDefaultFetchTimeout();
+    const stopTiming = startTiming({type: 'evaluate'}, context.timing);
 
     return executeQuery<T>(query, {
         apiKey: getApiKey(),
@@ -73,7 +74,7 @@ export async function evaluate<T extends JsonValue>(query: string, options: Eval
             }
             : {}
         ),
-    }).finally(startTiming({type: 'evaluate'}));
+    }).finally(stopTiming);
 }
 
 export async function cql<T extends JsonValue>(fragments: TemplateStringsArray, ...args: JsonValue[]): Promise<T> {

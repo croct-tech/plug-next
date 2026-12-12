@@ -1,12 +1,12 @@
+'use client';
+
 import type {CroctProviderProps as ReactCroctProviderProps} from '@croct/plug-react/CroctProvider';
 import {CroctProvider as ReactCroctProvider} from '@croct/plug-react/CroctProvider';
 import type {FunctionComponent} from 'react';
-import {Fragment} from 'react';
 import {getClientIdCookieOptions, getPreviewCookieOptions, getUserTokenCookieOptions} from '@/config/cookie';
 import {getAppId} from '@/config/appId';
-import {getEnvEntry, getEnvEntryFlag, getEnvFlag} from '@/config/env';
+import {getEnvEntry, getEnvEntryFlag} from '@/config/env';
 import {getDefaultFetchTimeout} from '@/config/timeout';
-import {ServerTimings} from '@/ServerTimings';
 
 type OmittedProps = 'appId' | 'disableCidMirroring' | 'cidAssignerEndpointUrl';
 
@@ -32,9 +32,6 @@ export const CroctProvider: FunctionComponent<CroctProviderProps> = props => {
                 previewToken: getPreviewCookieOptions(),
             }}
             {...rest}
-            {...(getEnvFlag(process.env.CROCT_SERVER_TIMING)
-                ? {children: <Fragment>{rest.children}<ServerTimings /></Fragment>}
-                : {})}
         />
     );
 };

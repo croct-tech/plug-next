@@ -8,6 +8,7 @@ import {ApiKey} from '@croct/sdk/apiKey';
 import {ipAddress} from '@vercel/functions';
 import {Header, QueryParameter} from '@/config/http';
 import {withCroct} from '@/proxy';
+import {TIMING_PATH, TIMING_SCRIPT} from '@/timingScript';
 import {getAppId} from '@/config/appId';
 import type {RouterCriteria} from '@/matcher';
 
@@ -154,6 +155,7 @@ describe('proxy', () => {
         delete process.env.NEXT_PUBLIC_CROCT_PREVIEW_TOKEN_COOKIE_NAME;
         delete process.env.CROCT_API_KEY;
         delete process.env.CROCT_DISABLE_USER_TOKEN_AUTHENTICATION;
+        delete process.env.CROCT_SERVER_TIMING;
 
         process.env.NEXT_PUBLIC_CROCT_APP_ID = '00000000-0000-0000-0000-000000000000';
 
@@ -161,6 +163,7 @@ describe('proxy', () => {
     });
 
     afterEach(() => {
+        delete process.env.CROCT_SERVER_TIMING;
         Object.assign(process.env, ENV_VARS);
         NextResponse.next = originalNext;
         Reflect.deleteProperty(NextResponse, Symbol.for('@croct/plug-next/proxy-context'));
@@ -266,6 +269,47 @@ describe('proxy', () => {
             `Croct's cookie duration must be a positive integer, got '${duration}'.`
             + ' Please check the `NEXT_PUBLIC_CROCT_CLIENT_ID_COOKIE_DURATION` environment variable.',
         );
+    });
+
+    it.each(['GET', 'HEAD'])('should serve the timing script for %s without setting cookies', async method => {
+        const request = createRequestMock(new URL(TIMING_PATH, 'https://example.com'));
+        const next = jest.fn();
+
+        Object.assign(request, {method: method});
+
+        const response = await withCroct(next)(request, fetchEvent) as Response;
+
+        expect(next).not.toHaveBeenCalled();
+        expect(response.headers.get('Content-Type')).toContain('text/javascript');
+        expect(response.headers.get('Cache-Control')).toContain('immutable');
+        expect(response.headers.has('Set-Cookie')).toBeFalse();
+        await expect(response.text()).resolves.toBe(method === 'GET' ? TIMING_SCRIPT : '');
+    });
+
+    it('should set the timing base path from the incoming Next.js URL', async () => {
+        const request = createRequestMock();
+
+        Object.assign(request.nextUrl, {basePath: '/store'});
+        request.headers.set(Header.TIMING_BASE_PATH, '//untrusted.example/');
+
+        await withCroct(createResponseMock)(request, fetchEvent);
+
+        expect(request.headers.get(Header.TIMING_BASE_PATH)).toBe('/store/');
+    });
+
+    it('should leave the timing path to the application when disabled', async () => {
+        process.env.CROCT_SERVER_TIMING = 'false';
+
+        const request = createRequestMock(new URL(TIMING_PATH, 'https://example.com'));
+        const next = jest.fn(createResponseMock);
+
+        Object.assign(request, {method: 'GET'});
+        request.headers.set(Header.TIMING_BASE_PATH, '/');
+
+        await withCroct(next)(request, fetchEvent);
+
+        expect(next).toHaveBeenCalled();
+        expect(request.headers.has(Header.TIMING_BASE_PATH)).toBeFalse();
     });
 
     it('should forward the locale through the request headers', async () => {
