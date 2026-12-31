@@ -1,7 +1,13 @@
 import type {cookies} from 'next/headers';
 import {Token} from '@croct/sdk/token';
 import type {RequestContext} from '@/config/context';
-import {getRequestContext, getRequestUri, resolvePreferredLocale, resolveRequestContext} from '@/config/context';
+import {
+    getRequestContext,
+    getRequestUri,
+    MissingClientIdError,
+    resolvePreferredLocale,
+    resolveRequestContext,
+} from '@/config/context';
 import {Header} from '@/config/http';
 import {getUserTokenCookieOptions} from '@/config/cookie';
 import type {PartialRequest, PartialResponse, RouteContext} from '@/headers';
@@ -44,8 +50,14 @@ describe('getRequestContext', () => {
     });
 
     it('should throw an error when the client ID is missing', () => {
-        expect(() => getRequestContext(new Headers(), createCookieJar())).toThrow(
-            'Croct\'s Client ID is missing. Did you configure Croct\'s middleware? '
+        const getContext = (): RequestContext => getRequestContext(new Headers(), createCookieJar());
+
+        expect(getContext).toThrow(MissingClientIdError);
+        expect(getContext).toThrow(
+            'Croct\'s Client ID is missing. '
+            + 'Croct\'s proxy, or middleware in Next.js 15 and earlier, must run on every route '
+            + 'that uses Croct on the server, including API routes. '
+            + 'Check that it is configured and that its matcher includes this route. '
             + 'For help, see: https://croct.help/sdk/nextjs/missing-middleware',
         );
     });

@@ -6,6 +6,25 @@ import {getCookies, getHeaders} from '@/headers';
 import {getEnvValue} from '@/config/env';
 
 /**
+ * The error thrown when the request has no client ID, as Croct's proxy didn't run on its route.
+ *
+ * @internal
+ */
+export class MissingClientIdError extends Error {
+    public constructor() {
+        super(
+            'Croct\'s Client ID is missing. '
+            + 'Croct\'s proxy, or middleware in Next.js 15 and earlier, must run on every route '
+            + 'that uses Croct on the server, including API routes. '
+            + 'Check that it is configured and that its matcher includes this route. '
+            + 'For help, see: https://croct.help/sdk/nextjs/missing-middleware',
+        );
+
+        Object.setPrototypeOf(this, MissingClientIdError.prototype);
+    }
+}
+
+/**
  * @internal
  */
 export type RequestContext = {
@@ -37,10 +56,7 @@ export function getRequestContext(headers: HeaderReader, cookies: CookieReader):
     const clientId = headers.get(Header.CLIENT_ID);
 
     if (clientId === null) {
-        throw new Error(
-            'Croct\'s Client ID is missing. Did you configure Croct\'s middleware? '
-          + 'For help, see: https://croct.help/sdk/nextjs/missing-middleware',
-        );
+        throw new MissingClientIdError();
     }
 
     const context: RequestContext = {

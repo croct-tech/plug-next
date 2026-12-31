@@ -8,7 +8,7 @@ import type {NextRequest, NextResponse} from 'next/server';
 import type {EvaluationOptions} from './evaluate';
 import {cql, evaluate} from './evaluate';
 import type {RequestContext} from '@/config/context';
-import {resolveRequestContext} from '@/config/context';
+import {MissingClientIdError, resolveRequestContext} from '@/config/context';
 import {getDefaultFetchTimeout} from '@/config/timeout';
 import {getApiKey} from '@/config/security';
 import type {RouteContext} from '@/headers';
@@ -218,6 +218,16 @@ describe('evaluation', () => {
                     Object.setPrototypeOf(this, new.target.prototype);
                 }
             }();
+
+            jest.mocked(resolveRequestContext).mockImplementation(() => {
+                throw error;
+            });
+
+            await expect(evaluate('true')).rejects.toBe(error);
+        });
+
+        it('should report a missing client ID as is', async () => {
+            const error = new MissingClientIdError();
 
             jest.mocked(resolveRequestContext).mockImplementation(() => {
                 throw error;

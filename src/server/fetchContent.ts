@@ -11,7 +11,7 @@ import {ConsoleLogger} from '@croct/sdk/logging/consoleLogger';
 import {formatCause} from '@croct/sdk/error';
 import {getApiKey} from '@/config/security';
 import type {RequestContext} from '@/config/context';
-import {resolveRequestContext} from '@/config/context';
+import {MissingClientIdError, resolveRequestContext} from '@/config/context';
 import {getDefaultFetchTimeout} from '@/config/timeout';
 import type {RouteContext} from '@/headers';
 import {getEnvEntry, getEnvFlag, getEnvValue} from '@/config/env';
@@ -67,7 +67,7 @@ export async function fetchContent<
     try {
         context = await resolveRequestContext(route);
     } catch (error: unknown) {
-        if (isDynamicServerError(error) || route !== undefined) {
+        if (isDynamicServerError(error) || error instanceof MissingClientIdError || route !== undefined) {
             return Promise.reject(error);
         }
 
