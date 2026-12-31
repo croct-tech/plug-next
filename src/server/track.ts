@@ -5,11 +5,10 @@ import {FilteredLogger} from '@croct/sdk/logging/filteredLogger';
 import {ConsoleLogger} from '@croct/sdk/logging/consoleLogger';
 import {formatCause} from '@croct/sdk/error';
 import {getApiKey} from '@/config/security';
-import {getRequestContext} from '@/config/context';
-import {Header} from '@/config/http';
+import type {RequestContext} from '@/config/context';
+import {MissingClientIdError, resolveRequestContext} from '@/config/context';
 import {getDefaultFetchTimeout} from '@/config/timeout';
-import type {CookieReader, HeaderReader, RouteContext} from '@/headers';
-import {getCookies, getHeaders} from '@/headers';
+import type {RouteContext} from '@/headers';
 import {getEnvEntry, getEnvFlag} from '@/config/env';
 import {isDynamicServerError} from '@/errors';
 
@@ -43,14 +42,12 @@ export async function track<T extends EventType>(
 ): Promise<void> {
     const {route, url, logger, ...rest} = options;
 
-    let headers: HeaderReader;
-    let cookies: CookieReader;
+    let context: RequestContext;
 
     try {
-        headers = await getHeaders(route);
-        cookies = await getCookies(route);
+        context = await resolveRequestContext(route);
     } catch (error: unknown) {
-        if (isDynamicServerError(error) || route !== undefined) {
+        if (isDynamicServerError(error) || error instanceof MissingClientIdError || route !== undefined) {
             return Promise.reject(error);
         }
 
@@ -64,19 +61,6 @@ export async function track<T extends EventType>(
         );
     }
 
-    // The proxy passes the client ID on, so without it the proxy didn't run on this route
-    if (headers.get(Header.CLIENT_ID) === null) {
-        return Promise.reject(
-            new Error(
-                'Croct\'s client ID is missing. '
-                + 'Croct\'s proxy, or middleware in Next.js 15 and earlier, must run on the routes '
-                + 'that track events, including API routes. Check that its matcher includes this route. '
-                + 'For help, see: https://croct.help/sdk/nextjs/missing-middleware',
-            ),
-        );
-    }
-
-    const context = getRequestContext(headers, cookies);
     const pageUrl = url ?? context.uri;
 
     if (pageUrl === undefined) {

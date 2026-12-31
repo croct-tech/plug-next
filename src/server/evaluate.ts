@@ -6,7 +6,7 @@ import {ConsoleLogger} from '@croct/sdk/logging/consoleLogger';
 import {formatCause} from '@croct/sdk/error';
 import {getApiKey} from '@/config/security';
 import type {RequestContext} from '@/config/context';
-import {resolveRequestContext} from '@/config/context';
+import {MissingClientIdError, resolveRequestContext} from '@/config/context';
 import {getDefaultFetchTimeout} from '@/config/timeout';
 import type {RouteContext} from '@/headers';
 import {isAppRouter} from '@/headers';
@@ -25,7 +25,7 @@ export async function evaluate<T extends JsonValue>(query: string, options: Eval
     try {
         context = await resolveRequestContext(route);
     } catch (error) {
-        if (isDynamicServerError(error) || route !== undefined) {
+        if (isDynamicServerError(error) || error instanceof MissingClientIdError || route !== undefined) {
             return Promise.reject(error);
         }
 
