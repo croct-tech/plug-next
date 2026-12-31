@@ -7,10 +7,10 @@ import type {NextRequest, NextResponse} from 'next/server';
 import type {TrackOptions} from './track';
 import {track} from './track';
 import type {RequestContext} from '@/config/context';
-import {resolveRequestContext} from '@/config/context';
 import {getDefaultFetchTimeout} from '@/config/timeout';
 import {getApiKey} from '@/config/security';
 import type {RouteContext} from '@/headers';
+import {getCookies, getHeaders} from '@/headers';
 
 jest.mock(
     'next/headers',
@@ -40,11 +40,12 @@ jest.mock(
 );
 
 jest.mock(
-    '@/config/context',
+    '@/headers',
     () => ({
         __esModule: true,
-        ...jest.requireActual('@/config/context'),
-        resolveRequestContext: jest.fn(),
+        ...jest.requireActual('@/headers'),
+        getHeaders: jest.fn(),
+        getCookies: jest.fn(),
     }),
 );
 
@@ -69,6 +70,23 @@ describe('track', () => {
         userToken: 'ct.user',
     } satisfies RequestContext;
 
+    /**
+     * Gives the request the headers the proxy sets for the given context, and no cookies.
+     */
+    function mockRequest(context: Partial<RequestContext>): void {
+        const headers: Record<string, string | undefined> = {
+            'x-client-id': context.clientId,
+            'x-request-uri': context.uri,
+            referer: context.referrer,
+            'x-client-ip': context.clientIp,
+            'user-agent': context.clientAgent,
+            'x-user-token': context.userToken,
+        };
+
+        jest.mocked(getHeaders).mockResolvedValue({get: name => headers[name] ?? null});
+        jest.mocked(getCookies).mockResolvedValue({get: () => undefined, set: jest.fn()});
+    }
+
     beforeEach(() => {
         delete process.env.NEXT_PUBLIC_CROCT_DEBUG;
         delete process.env.NEXT_PUBLIC_CROCT_BASE_ENDPOINT_URL;
@@ -79,7 +97,8 @@ describe('track', () => {
 
     afterEach(() => {
         jest.useRealTimers();
-        jest.mocked(resolveRequestContext).mockReset();
+        jest.mocked(getHeaders).mockReset();
+        jest.mocked(getCookies).mockReset();
         jest.mocked(publish).mockReset();
         jest.mocked(getDefaultFetchTimeout).mockReset();
     });
@@ -196,7 +215,7 @@ describe('track', () => {
             },
         },
     }))('should track the event %s', async (_, scenario) => {
-        jest.mocked(resolveRequestContext).mockResolvedValue(scenario.request);
+        mockRequest(scenario.request);
 
         await expect(track('goalCompleted', {goalId: 'signup'}, scenario.options)).resolves.toBeUndefined();
 
@@ -204,7 +223,7 @@ describe('track', () => {
     });
 
     it('should track the user ID of user events', async () => {
-        jest.mocked(resolveRequestContext).mockResolvedValue(request);
+        mockRequest(request);
 
         await track('userSignedUp', {userId: 'c4r0l'});
 
@@ -220,7 +239,7 @@ describe('track', () => {
     });
 
     it('should give each event a tab of its own', async () => {
-        jest.mocked(resolveRequestContext).mockResolvedValue(request);
+        mockRequest(request);
 
         await track('goalCompleted', {goalId: 'signup'});
         await track('goalCompleted', {goalId: 'signup'});
@@ -234,7 +253,7 @@ describe('track', () => {
     });
 
     it('should report a missing page URL', async () => {
-        jest.mocked(resolveRequestContext).mockResolvedValue({
+        mockRequest({
             clientId: request.clientId,
         });
 
@@ -251,11 +270,12 @@ describe('track', () => {
             res: {} as NextResponse,
         };
 
-        jest.mocked(resolveRequestContext).mockResolvedValue(request);
+        mockRequest(request);
 
         await track('goalCompleted', {goalId: 'signup'}, {route: route});
 
-        expect(resolveRequestContext).toHaveBeenCalledWith(route);
+        expect(getHeaders).toHaveBeenCalledWith(route);
+        expect(getCookies).toHaveBeenCalledWith(route);
 
         expect(publish).toHaveBeenCalledWith(
             expect.not.objectContaining({route: route}),
@@ -274,17 +294,13 @@ describe('track', () => {
             }
         }();
 
-        jest.mocked(resolveRequestContext).mockImplementation(() => {
-            throw error;
-        });
+        jest.mocked(getHeaders).mockRejectedValue(error);
 
         await expect(track('goalCompleted', {goalId: 'signup'})).rejects.toBe(error);
     });
 
     it('should report an error if the route context is missing', async () => {
-        jest.mocked(resolveRequestContext).mockImplementation(() => {
-            throw new Error('next/headers requires app router');
-        });
+        jest.mocked(getHeaders).mockRejectedValue(new Error('next/headers requires app router'));
 
         await expect(track('goalCompleted', {goalId: 'signup'})).rejects.toThrow(
             'Error resolving request context: next/headers requires app router. '
@@ -297,9 +313,7 @@ describe('track', () => {
     it('should report unexpected errors resolving the context', async () => {
         const error = new Error('unexpected error');
 
-        jest.mocked(resolveRequestContext).mockImplementation(() => {
-            throw error;
-        });
+        jest.mocked(getHeaders).mockRejectedValue(error);
 
         const route: RouteContext = {
             req: {} as NextRequest,
@@ -309,10 +323,28 @@ describe('track', () => {
         await expect(track('goalCompleted', {goalId: 'signup'}, {route: route})).rejects.toBe(error);
     });
 
+    it.each<[string, TrackOptions]>([
+        ['in app routes', {}],
+        ['with the route option', {route: {req: {} as NextRequest, res: {} as NextResponse}}],
+    ])('should report a client ID missing as the proxy did not run %s', async (_, options) => {
+        mockRequest({
+            uri: request.uri,
+        });
+
+        await expect(track('goalCompleted', {goalId: 'signup'}, options)).rejects.toThrow(
+            'Croct\'s client ID is missing. '
+            + 'Croct\'s proxy, or middleware in Next.js 15 and earlier, must run on the routes '
+            + 'that track events, including API routes. Check that its matcher includes this route. '
+            + 'For help, see: https://croct.help/sdk/nextjs/missing-middleware',
+        );
+
+        expect(publish).not.toHaveBeenCalled();
+    });
+
     it('should report errors tracking the event', async () => {
         const error = new Error('Tracking failed.');
 
-        jest.mocked(resolveRequestContext).mockResolvedValue(request);
+        mockRequest(request);
         jest.mocked(publish).mockRejectedValue(error);
 
         await expect(track('goalCompleted', {goalId: 'signup'})).rejects.toBe(error);
@@ -325,7 +357,7 @@ describe('track', () => {
         jest.spyOn(console, 'error').mockImplementation();
         jest.spyOn(console, 'info').mockImplementation();
 
-        jest.mocked(resolveRequestContext).mockResolvedValue(request);
+        mockRequest(request);
 
         await track('goalCompleted', {goalId: 'signup'});
 
@@ -355,7 +387,7 @@ describe('track', () => {
         jest.spyOn(console, 'error').mockImplementation();
         jest.spyOn(console, 'info').mockImplementation();
 
-        jest.mocked(resolveRequestContext).mockResolvedValue(request);
+        mockRequest(request);
 
         await track('goalCompleted', {goalId: 'signup'});
 
@@ -379,7 +411,7 @@ describe('track', () => {
     it('should use the base endpoint URL from the environment', async () => {
         process.env.NEXT_PUBLIC_CROCT_BASE_ENDPOINT_URL = 'https://example.com';
 
-        jest.mocked(resolveRequestContext).mockResolvedValue(request);
+        mockRequest(request);
 
         await track('goalCompleted', {goalId: 'signup'});
 
@@ -392,7 +424,7 @@ describe('track', () => {
     });
 
     it('should use the default fetch timeout', async () => {
-        jest.mocked(resolveRequestContext).mockResolvedValue(request);
+        mockRequest(request);
         jest.mocked(getDefaultFetchTimeout).mockReturnValue(1000);
 
         await track('goalCompleted', {goalId: 'signup'});
@@ -406,7 +438,7 @@ describe('track', () => {
     });
 
     it('should override the default fetch timeout', async () => {
-        jest.mocked(resolveRequestContext).mockResolvedValue(request);
+        mockRequest(request);
         jest.mocked(getDefaultFetchTimeout).mockReturnValue(1000);
 
         await track('goalCompleted', {goalId: 'signup'}, {timeout: 2000});
@@ -420,7 +452,7 @@ describe('track', () => {
     });
 
     it('should only accept the payload of the event type', async () => {
-        jest.mocked(resolveRequestContext).mockResolvedValue(request);
+        mockRequest(request);
 
         // @ts-expect-error -- A goal requires a goal ID, not an order
         await track('goalCompleted', {order: {}});
