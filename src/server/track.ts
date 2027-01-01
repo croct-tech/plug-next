@@ -8,6 +8,7 @@ import {getApiKey} from '@/config/security';
 import type {RequestContext} from '@/config/context';
 import {MissingClientIdError, resolveRequestContext} from '@/config/context';
 import {getDefaultFetchTimeout} from '@/config/timeout';
+import {isTestMode} from '@/config/testMode';
 import type {RouteContext} from '@/headers';
 import {getEnvEntry, getEnvFlag} from '@/config/env';
 import {isDynamicServerError} from '@/errors';
@@ -34,13 +35,15 @@ export type TrackOptions = Omit<BaseOptions, 'apiKey' | 'appId'> & {
  * The event belongs to the same client, user, and session as the request: it carries the
  * client ID, the user token, and the IP address of the request. As a server has no tab, each
  * event gets a tab of its own.
+ *
+ * In test mode, the event is not sent.
  */
 export async function track<T extends EventType>(
     type: T,
     payload: TrackedEventPayload<T>,
     options: TrackOptions = {},
 ): Promise<void> {
-    const {route, url, logger, ...rest} = options;
+    const {route, url, logger: customLogger, ...rest} = options;
 
     let context: RequestContext;
 
@@ -72,6 +75,19 @@ export async function track<T extends EventType>(
         );
     }
 
+    const logger = customLogger ?? (
+        getEnvFlag(process.env.NEXT_PUBLIC_CROCT_DEBUG)
+            ? new ConsoleLogger()
+            : FilteredLogger.include(new ConsoleLogger(), ['warn', 'error'])
+    );
+
+    if (isTestMode()) {
+        // eslint-disable-next-line testing-library/no-debugging-utils -- A logger call, not a testing utility
+        logger.debug('Test mode is enabled, so the event was not sent.');
+
+        return;
+    }
+
     const timeout = getDefaultFetchTimeout();
 
     return publish<T>(
@@ -92,11 +108,7 @@ export async function track<T extends EventType>(
             apiKey: getApiKey(),
             ...getEnvEntry('baseEndpointUrl', process.env.NEXT_PUBLIC_CROCT_BASE_ENDPOINT_URL),
             ...(timeout !== undefined && {timeout: timeout}),
-            logger: logger ?? (
-                getEnvFlag(process.env.NEXT_PUBLIC_CROCT_DEBUG)
-                    ? new ConsoleLogger()
-                    : FilteredLogger.include(new ConsoleLogger(), ['warn', 'error'])
-            ),
+            logger: logger,
             ...rest,
         },
     );

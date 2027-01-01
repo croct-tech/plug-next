@@ -9,6 +9,7 @@ import {track} from './track';
 import type {RequestContext} from '@/config/context';
 import {MissingClientIdError, resolveRequestContext} from '@/config/context';
 import {getDefaultFetchTimeout} from '@/config/timeout';
+import {isTestMode} from '@/config/testMode';
 import {getApiKey} from '@/config/security';
 import type {RouteContext} from '@/headers';
 
@@ -57,6 +58,14 @@ jest.mock(
     }),
 );
 
+jest.mock(
+    '@/config/testMode',
+    () => ({
+        __esModule: true,
+        isTestMode: jest.fn(() => false),
+    }),
+);
+
 describe('track', () => {
     const apiKey = getApiKey().getIdentifier();
     const now = Date.parse('2026-01-01T00:00:00Z');
@@ -82,6 +91,7 @@ describe('track', () => {
         jest.mocked(resolveRequestContext).mockReset();
         jest.mocked(publish).mockReset();
         jest.mocked(getDefaultFetchTimeout).mockReset();
+        jest.mocked(isTestMode).mockReturnValue(false);
     });
 
     type TrackScenario = {
@@ -324,6 +334,33 @@ describe('track', () => {
 
         jest.mocked(resolveRequestContext).mockResolvedValue(request);
         jest.mocked(publish).mockRejectedValue(error);
+
+        await expect(track('goalCompleted', {goalId: 'signup'})).rejects.toBe(error);
+    });
+
+    it('should not send the event in test mode', async () => {
+        jest.mocked(isTestMode).mockReturnValue(true);
+        jest.mocked(resolveRequestContext).mockResolvedValue(request);
+
+        const logger = {
+            debug: jest.fn(),
+            info: jest.fn(),
+            warn: jest.fn(),
+            error: jest.fn(),
+        };
+
+        await track('goalCompleted', {goalId: 'signup'}, {logger: logger});
+
+        expect(publish).not.toHaveBeenCalled();
+        expect(logger.debug).toHaveBeenCalledWith('Test mode is enabled, so the event was not sent.');
+    });
+
+    it('should report a missing client ID in test mode', async () => {
+        jest.mocked(isTestMode).mockReturnValue(true);
+
+        const error = new MissingClientIdError();
+
+        jest.mocked(resolveRequestContext).mockRejectedValue(error);
 
         await expect(track('goalCompleted', {goalId: 'signup'})).rejects.toBe(error);
     });
